@@ -6,9 +6,11 @@ blueprint:
     prevailing mean). Target = round(intercept + slope x outdoor), minus 1 C
     while the room dew point is humid (on at the upper threshold, kept between
     the thresholds if already applied, off below the lower threshold), plus a
-    ceiling-fan credit (ASHRAE 55 elevated air speed, heuristic step mapping),
-    clamped between floor and ceiling, then capped at floor(outdoor) minus a
-    margin so it stays below outdoor (the floor wins). A deadband on the outdoor
+    ceiling-fan credit (ASHRAE 55 elevated air speed, heuristic step mapping;
+    while the humidity step is on, the fan credit is reduced so a fan does not
+    cancel the step and the AC keeps removing moisture), clamped between floor and
+    ceiling, then capped at floor(outdoor) minus a margin so it stays below
+    outdoor (the floor wins). A deadband on the outdoor
     input keeps the current setpoint while it lies between the targets at
     outdoor -/+ deadband. Optional unoccupied setback. Writes only while the
     group is in cool (coil-dry fan_only, dry and off are never touched), only
@@ -174,6 +176,17 @@ blueprint:
           default: 2
           selector:
             number: {min: 0, max: 3, step: 1, unit_of_measurement: "°C", mode: box}
+        humidity_fan_credit_reduction:
+          name: Fan credit reduction while the humidity step is on
+          description: >-
+            Reduces the fan credit by this much (not below 0) while the humidity
+            step applies, so a fan does not cancel the step on humid days (an AC
+            with its setpoint at or above room temperature barely dehumidifies).
+            Faster fan speeds still earn more credit than slower ones. 0 = no
+            reduction (behaviour before v5).
+          default: 1
+          selector:
+            number: {min: 0, max: 3, step: 1, unit_of_measurement: "°C", mode: box}
     setback:
       name: Unoccupied setback
       icon: mdi:home-export-outline
@@ -261,6 +274,7 @@ variables:
   fan_high_pct: !input fan_high_pct
   fan_low_credit: !input fan_low_credit
   fan_high_credit: !input fan_high_credit
+  humidity_fan_credit_reduction: !input humidity_fan_credit_reduction
   enable_setback: !input enable_setback
   setback_delay: !input setback_delay
   setback_setpoint: !input setback_setpoint
@@ -379,10 +393,12 @@ actions:
         {%- macro f(o, hs, sb, fc) -%}{%- if o is none -%}{%- set b = fallback_setpoint | int -%}{%- set c = setpoint_ceiling | int -%}{%- else -%}{%- set b = ((intercept + formula_slope * o) | round(0)) | int -%}{%- set c = ((o | round(0, 'floor')) | int) - (outdoor_margin | int) -%}{%- endif -%}{%- set p = (setback_setpoint | int) if sb else ([[b - hs + fc, setpoint_floor | int] | max, setpoint_ceiling | int] | min) -%}{{- ([p, setpoint_floor | int] | max) if (sb and not setback_outdoor_cap) else ([[p, c] | min, setpoint_floor | int] | max) -}}{%- endmacro -%}
         {%- set o = (outdoor_raw | float) if is_number(outdoor_raw) else none -%}
         {%- set dp = (dew_raw | float) if is_number(dew_raw) else none -%}
-        {%- set fc = fan_credit | int -%}
+        {%- set fc0 = fan_credit | int -%}
+        {%- set fch = [fc0 - (humidity_fan_credit_reduction | int), 0] | max -%}
         {%- set cur = current | float(0) | round(0) | int -%}
-        {%- set w = f(o, 1, false, fc) | int -%}
+        {%- set w = f(o, 1, false, fch) | int -%}
         {%- set hs = 0 if dp is none else (1 if dp >= humidity_on else (1 if (dp >= humidity_off and cur == w) else 0)) -%}
+        {%- set fc = fch if hs else fc0 -%}
         {%- set mid = f(o, hs, setback, fc) | int -%}
         {%- set lo = mid if o is none else f(o - deadband, hs, setback, fc) | int -%}
         {%- set hi = mid if o is none else f(o + deadband, hs, setback, fc) | int -%}
@@ -390,7 +406,7 @@ actions:
         {%- set cap = (setpoint_ceiling | int) if o is none else ((o | round(0, 'floor')) | int) - (outdoor_margin | int) -%}
         {%- set raw = base - hs + fc -%}
         {%- set pre = (setback_setpoint | int) if setback else ([[raw, setpoint_floor | int] | max, setpoint_ceiling | int] | min) -%}
-        {{ {'target': (cur if (lo <= cur <= hi) else mid), 'mid': mid, 'lo': lo, 'hi': hi, 'humidity_step': hs, 'base': base, 'cap': cap, 'raw': raw, 'pre': pre} }}
+        {{ {'target': (cur if (lo <= cur <= hi) else mid), 'mid': mid, 'lo': lo, 'hi': hi, 'humidity_step': hs, 'base': base, 'cap': cap, 'raw': raw, 'pre': pre, 'fc': fc, 'fc_withheld': fc0 - fc} }}
   - condition: state
     entity_id: !input climate_entity
     state: cool
@@ -407,4 +423,4 @@ actions:
       domain: climate
       entity_id: "{{ climate_entity }}"
       message: >-
-        {%- set fp = state_attr(fan_entity, 'percentage') -%}set {{ calc.target | int }} °C (was {{ current | float(0) | round(0) | int }}){% if guest_active %} · guest mode{% endif %} · {% if setback %}unoccupied ≥ {{ setback_delay | int }} min, setback{% else %}{% if is_number(outdoor_raw) %}outdoor {{ outdoor_raw | float | round(1) }} °C{% if outdoor_source == 'reference' %} (reference; local {{ (outdoor_local | float | round(1)) if is_number(outdoor_local) else 'unavailable' }}){% endif %} → {{ calc.base }}{% else %}outdoor unavailable → {{ calc.base }} (fallback){% endif %}{% if calc.humidity_step | int %}, humidity −1 (dew point {{ dew_raw }} °C){% endif %}{% if fan_credit | int %}, fan +{{ fan_credit }} (step {{ ((fp | float(0)) / 14.2857) | round(0) | int }}){% endif %}{% if calc.raw != calc.pre %}, limited to {{ calc.pre }} °C{% endif %}{% endif %}{% if (calc.cap | int) < (setpoint_floor | int) and (calc.pre | int) > (setpoint_floor | int) and (calc.target | int) < (calc.pre | int) %}, held at {{ setpoint_floor | int }} °C floor (outdoor {{ outdoor_raw | float | round(1) }} °C){% elif (calc.target | int) < (calc.pre | int) %}, capped below outdoor {{ outdoor_raw | float | round(1) }} °C{% endif %} · trigger: {{ trigger.id if (trigger is defined and trigger is mapping and trigger.id is defined) else 'manual' }}
+        {%- set fp = state_attr(fan_entity, 'percentage') -%}set {{ calc.target | int }} °C (was {{ current | float(0) | round(0) | int }}){% if guest_active %} · guest mode{% endif %} · {% if setback %}unoccupied ≥ {{ setback_delay | int }} min, setback{% else %}{% if is_number(outdoor_raw) %}outdoor {{ outdoor_raw | float | round(1) }} °C{% if outdoor_source == 'reference' %} (reference; local {{ (outdoor_local | float | round(1)) if is_number(outdoor_local) else 'unavailable' }}){% endif %} → {{ calc.base }}{% else %}outdoor unavailable → {{ calc.base }} (fallback){% endif %}{% if calc.humidity_step | int %}, humidity −1 (dew point {{ dew_raw }} °C){% endif %}{% if calc.fc | int %}, fan +{{ calc.fc }} (step {{ ((fp | float(0)) / 14.2857) | round(0) | int }}){% endif %}{% if calc.fc_withheld | int %}, fan credit {{ calc.fc_withheld }} withheld for humidity{% endif %}{% if calc.raw != calc.pre %}, limited to {{ calc.pre }} °C{% endif %}{% endif %}{% if (calc.cap | int) < (setpoint_floor | int) and (calc.pre | int) > (setpoint_floor | int) and (calc.target | int) < (calc.pre | int) %}, held at {{ setpoint_floor | int }} °C floor (outdoor {{ outdoor_raw | float | round(1) }} °C){% elif (calc.target | int) < (calc.pre | int) %}, capped {{ 'at' if (outdoor_margin | int) == 0 else 'below' }} outdoor {{ outdoor_raw | float | round(1) }} °C{% endif %} · trigger: {{ trigger.id if (trigger is defined and trigger is mapping and trigger.id is defined) else 'manual' }}
