@@ -12,7 +12,8 @@ blueprint:
     ceiling, then capped at floor(outdoor) minus a margin so it stays below
     outdoor (the floor wins). A deadband on the outdoor
     input keeps the current setpoint while it lies between the targets at
-    outdoor -/+ deadband. Optional unoccupied setback. Writes only while the
+    outdoor -/+ deadband, and otherwise moves it only to the nearest of those
+    targets. Optional unoccupied setback. Writes only while the
     group is in cool (coil-dry fan_only, dry and off are never touched), only
     when the target differs by at least 1 C, never changes hvac mode, and logs
     each write to the logbook as Adaptive Setpoint on the climate entity.
@@ -406,7 +407,7 @@ actions:
         {%- set cap = (setpoint_ceiling | int) if o is none else ((o | round(0, 'floor')) | int) - (outdoor_margin | int) -%}
         {%- set raw = base - hs + fc -%}
         {%- set pre = (setback_setpoint | int) if setback else ([[raw, setpoint_floor | int] | max, setpoint_ceiling | int] | min) -%}
-        {{ {'target': (cur if (lo <= cur <= hi) else mid), 'mid': mid, 'lo': lo, 'hi': hi, 'humidity_step': hs, 'base': base, 'cap': cap, 'raw': raw, 'pre': pre, 'fc': fc, 'fc_withheld': fc0 - fc} }}
+        {{ {'target': (mid if (o is none or cur == 0) else ([[cur, lo] | max, hi] | min)), 'mid': mid, 'lo': lo, 'hi': hi, 'humidity_step': hs, 'base': base, 'cap': cap, 'raw': raw, 'pre': pre, 'fc': fc, 'fc_withheld': fc0 - fc} }}
   - condition: state
     entity_id: !input climate_entity
     state: cool
