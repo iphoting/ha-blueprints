@@ -26,7 +26,10 @@ blueprint:
     unavailable. The setback can optionally be exempted from the outdoor cap.
     An optional guest-mode switch, while on, replaces the formula intercept,
     can suppress the setback and caps the fan credit, so guests get the neutral
-    target without energy-saving relaxations.
+    target without energy-saving relaxations. An optional start grace
+    withholds the humidity step for the first minutes after the group switches
+    to cool, so a fresh start pulls down gently and the step comes in only if
+    the room is still humid once the grace ends.
   domain: automation
   author: Ronald Ip
   source_url: https://github.com/iphoting/ha-blueprints/blob/main/blueprints/automation/iphoting/adaptive_setpoint.yaml
@@ -188,6 +191,19 @@ blueprint:
           default: 1
           selector:
             number: {min: 0, max: 3, step: 1, unit_of_measurement: "°C", mode: box}
+        humidity_start_grace:
+          name: Humidity step start grace
+          description: >-
+            For this long after the group switches to cool, the humidity step is
+            withheld, and for one 15-min run after that it is applied only at or
+            above the on threshold (not kept between the thresholds). Avoids a
+            colder start setpoint that is raised again once the first pull-down
+            has dried the room. Measured from the group's last state change, so an
+            HA restart while cooling restarts the grace. 0 = off (behaviour before
+            v8).
+          default: 0
+          selector:
+            number: {min: 0, max: 120, step: 5, unit_of_measurement: min, mode: box}
     setback:
       name: Unoccupied setback
       icon: mdi:home-export-outline
@@ -276,6 +292,7 @@ variables:
   fan_low_credit: !input fan_low_credit
   fan_high_credit: !input fan_high_credit
   humidity_fan_credit_reduction: !input humidity_fan_credit_reduction
+  humidity_start_grace: !input humidity_start_grace
   enable_setback: !input enable_setback
   setback_delay: !input setback_delay
   setback_setpoint: !input setback_setpoint
@@ -378,6 +395,8 @@ actions:
         {%- macro val(e) -%}{%- set s = states[e] if e else none -%}{%- if s is not none and (now() - s.last_reported).total_seconds() <= (reference_max_age | float(3)) * 3600 -%}{%- set v = s.attributes.temperature if e.startswith('weather.') else s.state -%}{%- if is_number(v) -%}{{ v | float }}{%- endif -%}{%- endif -%}{%- endmacro -%}
         {%- set p = val(outdoor_reference_sensor) -%}{{ p if is_number(p) else val(outdoor_reference_fallback) }}
       dew_raw: "{{ states(dew_point_sensor) }}"
+      cool_for: >-
+        {% set s = states[climate_entity] %}{{ ((now() - s.last_changed).total_seconds() / 60) | round(1) if (s is not none and s.state == 'cool') else -1 }}
       current: >-
         {% set t = state_attr(climate_entity, 'temperature') %}{% set ts = state_attr(climate_entity, 'target_state') %}{% if is_number(t) %}{{ t | float }}{% elif ts is mapping and is_number(ts.get('temperature')) %}{{ ts.get('temperature') | float }}{% else %}0{% endif %}
       fan_credit: >-
@@ -398,7 +417,12 @@ actions:
         {%- set fch = [fc0 - (humidity_fan_credit_reduction | int), 0] | max -%}
         {%- set cur = current | float(0) | round(0) | int -%}
         {%- set w = f(o, 1, false, fch) | int -%}
-        {%- set hs = 0 if dp is none else (1 if dp >= humidity_on else (1 if (dp >= humidity_off and cur == w) else 0)) -%}
+        {%- set g = humidity_start_grace | int -%}
+        {%- set cf = cool_for | float(-1) -%}
+        {%- set in_grace = g > 0 and cf >= 0 and cf < g -%}
+        {%- set hold_ok = not (g > 0 and cf >= 0 and cf < g + 15) -%}
+        {%- set hs0 = 0 if dp is none else (1 if dp >= humidity_on else (1 if (hold_ok and dp >= humidity_off and cur == w) else 0)) -%}
+        {%- set hs = 0 if in_grace else hs0 -%}
         {%- set fc = fch if hs else fc0 -%}
         {%- set mid = f(o, hs, setback, fc) | int -%}
         {%- set lo = mid if o is none else f(o - deadband, hs, setback, fc) | int -%}
@@ -407,7 +431,7 @@ actions:
         {%- set cap = (setpoint_ceiling | int) if o is none else ((o | round(0, 'floor')) | int) - (outdoor_margin | int) -%}
         {%- set raw = base - hs + fc -%}
         {%- set pre = (setback_setpoint | int) if setback else ([[raw, setpoint_floor | int] | max, setpoint_ceiling | int] | min) -%}
-        {{ {'target': (mid if (o is none or cur == 0) else ([[cur, lo] | max, hi] | min)), 'mid': mid, 'lo': lo, 'hi': hi, 'humidity_step': hs, 'base': base, 'cap': cap, 'raw': raw, 'pre': pre, 'fc': fc, 'fc_withheld': fc0 - fc} }}
+        {{ {'target': (mid if (o is none or cur == 0) else ([[cur, lo] | max, hi] | min)), 'mid': mid, 'lo': lo, 'hi': hi, 'humidity_step': hs, 'base': base, 'cap': cap, 'raw': raw, 'pre': pre, 'fc': fc, 'fc_withheld': fc0 - fc, 'grace_withheld': hs0 - hs, 'grace_left': ((g - cf) | round(0) | int) if in_grace else 0} }}
   - condition: state
     entity_id: !input climate_entity
     state: cool
@@ -424,4 +448,4 @@ actions:
       domain: climate
       entity_id: "{{ climate_entity }}"
       message: >-
-        {%- set fp = state_attr(fan_entity, 'percentage') -%}set {{ calc.target | int }} °C (was {{ current | float(0) | round(0) | int }}){% if guest_active %} · guest mode{% endif %} · {% if setback %}unoccupied ≥ {{ setback_delay | int }} min, setback{% else %}{% if is_number(outdoor_raw) %}outdoor {{ outdoor_raw | float | round(1) }} °C{% if outdoor_source == 'reference' %} (reference; local {{ (outdoor_local | float | round(1)) if is_number(outdoor_local) else 'unavailable' }}){% endif %} → {{ calc.base }}{% else %}outdoor unavailable → {{ calc.base }} (fallback){% endif %}{% if calc.humidity_step | int %}, humidity −1 (dew point {{ dew_raw }} °C){% endif %}{% if calc.fc | int %}, fan +{{ calc.fc }} (step {{ ((fp | float(0)) / 14.2857) | round(0) | int }}){% endif %}{% if calc.fc_withheld | int %}, fan credit {{ calc.fc_withheld }} withheld for humidity{% endif %}{% if calc.raw != calc.pre %}, limited to {{ calc.pre }} °C{% endif %}{% endif %}{% if (calc.cap | int) < (setpoint_floor | int) and (calc.pre | int) > (setpoint_floor | int) and (calc.target | int) < (calc.pre | int) %}, held at {{ setpoint_floor | int }} °C floor (outdoor {{ outdoor_raw | float | round(1) }} °C){% elif (calc.target | int) < (calc.pre | int) %}, capped {{ 'at' if (outdoor_margin | int) == 0 else 'below' }} outdoor {{ outdoor_raw | float | round(1) }} °C{% endif %} · trigger: {{ trigger.id if (trigger is defined and trigger is mapping and trigger.id is defined) else 'manual' }}
+        {%- set fp = state_attr(fan_entity, 'percentage') -%}set {{ calc.target | int }} °C (was {{ current | float(0) | round(0) | int }}){% if guest_active %} · guest mode{% endif %} · {% if setback %}unoccupied ≥ {{ setback_delay | int }} min, setback{% else %}{% if is_number(outdoor_raw) %}outdoor {{ outdoor_raw | float | round(1) }} °C{% if outdoor_source == 'reference' %} (reference; local {{ (outdoor_local | float | round(1)) if is_number(outdoor_local) else 'unavailable' }}){% endif %} → {{ calc.base }}{% else %}outdoor unavailable → {{ calc.base }} (fallback){% endif %}{% if calc.humidity_step | int %}, humidity −1 (dew point {{ dew_raw }} °C){% elif calc.grace_withheld | int %}, humidity step withheld (start grace, {{ calc.grace_left }} min left; dew point {{ dew_raw }} °C){% endif %}{% if calc.fc | int %}, fan +{{ calc.fc }} (step {{ ((fp | float(0)) / 14.2857) | round(0) | int }}){% endif %}{% if calc.fc_withheld | int %}, fan credit {{ calc.fc_withheld }} withheld for humidity{% endif %}{% if calc.raw != calc.pre %}, limited to {{ calc.pre }} °C{% endif %}{% endif %}{% if (calc.cap | int) < (setpoint_floor | int) and (calc.pre | int) > (setpoint_floor | int) and (calc.target | int) < (calc.pre | int) %}, held at {{ setpoint_floor | int }} °C floor (outdoor {{ outdoor_raw | float | round(1) }} °C){% elif (calc.target | int) < (calc.pre | int) and (calc.cap | int) < (calc.pre | int) %}, capped {{ 'at' if (outdoor_margin | int) == 0 else 'below' }} outdoor {{ outdoor_raw | float | round(1) }} °C{% elif (calc.target | int) != (calc.mid | int) %}, deadband edge (target {{ calc.mid }}){% endif %} · trigger: {{ trigger.id if (trigger is defined and trigger is mapping and trigger.id is defined) else 'manual' }}
