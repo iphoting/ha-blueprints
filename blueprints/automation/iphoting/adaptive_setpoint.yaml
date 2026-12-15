@@ -1,40 +1,38 @@
 blueprint:
   name: Adaptive AC Setpoint (ASHRAE-derived)
-  description: >-
-    Keeps a cooling AC group's setpoint on an ASHRAE-derived adaptive target
-    (not ASHRAE 55-compliant: a 30-min outdoor moving average replaces the
-    prevailing mean). Target = round(intercept + slope x outdoor), minus 1 C
-    while the room dew point is humid (on at the upper threshold, kept between
-    the thresholds if already applied, off below the lower threshold), plus a
-    ceiling-fan credit (ASHRAE 55 elevated air speed, heuristic step mapping;
-    while the humidity step is on, the fan credit is reduced so a fan does not
-    cancel the step and the AC keeps removing moisture), clamped between floor and
-    ceiling, then capped at floor(outdoor) minus a margin so it stays below
-    outdoor (the floor wins). A deadband on the outdoor
-    input keeps the current setpoint while it lies between the targets at
-    outdoor -/+ deadband, and otherwise moves it only to the nearest of those
-    targets. Optional unoccupied setback. Writes only while the
-    group is in cool (coil-dry fan_only, dry and off are never touched), only
-    when the target differs by at least 1 C, never changes hvac mode, and logs
-    each write to the logbook as Adaptive Setpoint on the climate entity.
-    Outdoor-driven changes are picked up by the 15-min run. If an outdoor
-    reference sensor is set, the lower of the local and reference readings is
-    used (a reference not reported within the maximum age is ignored), which
-    removes warm bias from a local sensor near AC condensers. The reference may
-    be a sensor or a weather entity (its temperature attribute), with an
-    optional fallback reference used only when the primary is stale or
-    unavailable. The setback can optionally be exempted from the outdoor cap.
-    An optional guest-mode switch, while on, replaces the formula intercept,
-    can suppress the setback and caps the fan credit, so guests get the neutral
-    target without energy-saving relaxations. An optional start grace
-    withholds the humidity step for the first minutes after the group switches
-    to cool, so a fresh start pulls down gently and the step comes in only if
-    the room is still humid once the grace ends.
+  description: 'Keeps a cooling AC group''s setpoint on an ASHRAE-derived adaptive
+    target (not ASHRAE 55-compliant: a 30-min outdoor moving average replaces the
+    prevailing mean). Target = round(intercept + slope x outdoor), minus 1 C while
+    the room dew point is humid (on at the upper threshold, kept between the thresholds
+    if already applied, off below the lower threshold), plus a ceiling-fan credit
+    (ASHRAE 55 elevated air speed, heuristic step mapping; while the humidity step
+    is on, the fan credit is reduced so a fan does not cancel the step and the AC
+    keeps removing moisture), clamped between floor and ceiling, then capped at floor(outdoor)
+    minus a margin so it stays below outdoor (the floor wins). A deadband on the outdoor
+    input keeps the current setpoint while it lies between the targets at outdoor
+    -/+ deadband, and otherwise moves it only to the nearest of those targets. Optional
+    unoccupied setback. Writes only while the group is in cool (coil-dry fan_only,
+    dry and off are never touched), only when the target differs by at least 1 C,
+    never changes hvac mode, and logs each write to the logbook as Adaptive Setpoint
+    on the climate entity. Outdoor-driven changes are picked up by the 15-min run.
+    If an outdoor reference sensor is set, the lower of the local and reference readings
+    is used (a reference not reported within the maximum age is ignored), which removes
+    warm bias from a local sensor near AC condensers. The reference may be a sensor
+    or a weather entity (its temperature attribute), with an optional fallback reference
+    used only when the primary is stale or unavailable. The setback can optionally
+    be exempted from the outdoor cap. An optional guest-mode switch, while on, replaces
+    the formula intercept, can suppress the setback and caps the fan credit, so guests
+    get the neutral target without energy-saving relaxations. An optional start grace
+    withholds the humidity step for the first minutes after the group switches to
+    cool, so a fresh start pulls down gently and the step comes in only if the room
+    is still humid once the grace ends. An optional vacancy hold stops the setpoint
+    from being lowered while the room is unoccupied but the setback delay has not
+    yet elapsed.'
   domain: automation
   author: Ronald Ip
   source_url: https://github.com/iphoting/ha-blueprints/blob/main/blueprints/automation/iphoting/adaptive_setpoint.yaml
   homeassistant:
-    min_version: "2026.7.0"
+    min_version: 2026.7.0
   input:
     room:
       name: Room
@@ -45,64 +43,92 @@ blueprint:
           description: The climate entity (CGH group) whose setpoint is managed.
           selector:
             entity:
-              domain: climate
+              domain:
+              - climate
+              multiple: false
+              reorder: false
         dew_point_sensor:
           name: Room dew point sensor
           selector:
             entity:
-              domain: sensor
-              device_class: temperature
+              domain:
+              - sensor
+              device_class:
+              - temperature
+              multiple: false
+              reorder: false
         fan_entity:
           name: Ceiling fan
           description: Native fan entity whose speed earns the air-speed credit.
           selector:
             entity:
-              domain: fan
+              domain:
+              - fan
+              multiple: false
+              reorder: false
         pause_switch:
           name: Pause switch
           description: The automation only acts while this is on.
           selector:
             entity:
-              domain: input_boolean
+              domain:
+              - input_boolean
+              multiple: false
+              reorder: false
         occupancy_sensor:
           name: Occupancy sensor
           description: Used only when the unoccupied setback is enabled.
           selector:
             entity:
-              domain: binary_sensor
+              domain:
+              - binary_sensor
+              multiple: false
+              reorder: false
         outdoor_sensor:
           name: Outdoor temperature (smoothed)
           description: 30-min moving average of the outdoor temperature.
           selector:
             entity:
-              domain: sensor
-              device_class: temperature
+              domain:
+              - sensor
+              device_class:
+              - temperature
+              multiple: false
+              reorder: false
         outdoor_reference_sensor:
           name: Outdoor reference sensor (optional)
-          description: >-
-            Independent outdoor temperature (e.g. a weather or air-quality
-            station): a temperature sensor, or a weather entity whose
-            temperature attribute is used. The lower of this and the local
-            reading is used. Leave empty to use the local reading only.
-          default: ""
+          description: 'Independent outdoor temperature (e.g. a weather or air-quality
+            station): a temperature sensor, or a weather entity whose temperature
+            attribute is used. The lower of this and the local reading is used. Leave
+            empty to use the local reading only.'
+          default: ''
           selector:
             entity:
               filter:
-                - domain: sensor
-                  device_class: temperature
-                - domain: weather
+              - domain:
+                - sensor
+                device_class:
+                - temperature
+              - domain:
+                - weather
+              multiple: false
+              reorder: false
         outdoor_reference_fallback:
           name: Fallback outdoor reference (optional)
-          description: >-
-            Used only when the primary reference is stale or unavailable.
+          description: Used only when the primary reference is stale or unavailable.
             Sensor or weather entity, as above.
-          default: ""
+          default: ''
           selector:
             entity:
               filter:
-                - domain: sensor
-                  device_class: temperature
-                - domain: weather
+              - domain:
+                - sensor
+                device_class:
+                - temperature
+              - domain:
+                - weather
+              multiple: false
+              reorder: false
     tuning:
       name: Tuning
       icon: mdi:tune
@@ -112,98 +138,175 @@ blueprint:
           name: Formula intercept
           default: 17.8
           selector:
-            number: {min: 0, max: 30, step: 0.1, mode: box}
+            number:
+              min: 0.0
+              max: 30.0
+              step: 0.1
+              mode: box
         formula_slope:
           name: Formula slope
           default: 0.31
           selector:
-            number: {min: 0, max: 1, step: 0.01, mode: box}
+            number:
+              min: 0.0
+              max: 1.0
+              step: 0.01
+              mode: box
         fallback_setpoint:
           name: Fallback setpoint when outdoor is unavailable
           default: 27
           selector:
-            number: {min: 16, max: 31, step: 1, unit_of_measurement: "°C", mode: box}
+            number:
+              min: 16.0
+              max: 31.0
+              step: 1.0
+              unit_of_measurement: °C
+              mode: box
         setpoint_floor:
           name: Setpoint floor
           default: 25
           selector:
-            number: {min: 16, max: 31, step: 1, unit_of_measurement: "°C", mode: box}
+            number:
+              min: 16.0
+              max: 31.0
+              step: 1.0
+              unit_of_measurement: °C
+              mode: box
         setpoint_ceiling:
           name: Setpoint ceiling
           default: 28
           selector:
-            number: {min: 16, max: 31, step: 1, unit_of_measurement: "°C", mode: box}
+            number:
+              min: 16.0
+              max: 31.0
+              step: 1.0
+              unit_of_measurement: °C
+              mode: box
         outdoor_margin:
           name: Margin below outdoor
           description: Setpoint is at most floor(outdoor) minus this value.
           default: 1
           selector:
-            number: {min: 0, max: 5, step: 1, unit_of_measurement: "°C", mode: box}
+            number:
+              min: 0.0
+              max: 5.0
+              step: 1.0
+              unit_of_measurement: °C
+              mode: box
         deadband:
           name: Outdoor deadband
           default: 0.25
           selector:
-            number: {min: 0, max: 1, step: 0.05, unit_of_measurement: "°C", mode: box}
+            number:
+              min: 0.0
+              max: 1.0
+              step: 0.05
+              unit_of_measurement: °C
+              mode: box
         reference_max_age:
           name: Reference maximum age
-          description: Ignore the reference sensor if it has not reported within this time.
+          description: Ignore the reference sensor if it has not reported within this
+            time.
           default: 3
           selector:
-            number: {min: 0.5, max: 24, step: 0.5, unit_of_measurement: h, mode: box}
+            number:
+              min: 0.5
+              max: 24.0
+              step: 0.5
+              unit_of_measurement: h
+              mode: box
         humidity_on:
           name: Humidity step on at dew point
           default: 21
           selector:
-            number: {min: 10, max: 30, step: 0.5, unit_of_measurement: "°C", mode: box}
+            number:
+              min: 10.0
+              max: 30.0
+              step: 0.5
+              unit_of_measurement: °C
+              mode: box
         humidity_off:
           name: Humidity step off below dew point
           default: 20
           selector:
-            number: {min: 10, max: 30, step: 0.5, unit_of_measurement: "°C", mode: box}
+            number:
+              min: 10.0
+              max: 30.0
+              step: 0.5
+              unit_of_measurement: °C
+              mode: box
         fan_low_pct:
           name: Fan low-credit threshold (from this %)
           default: 30
           selector:
-            number: {min: 0, max: 100, step: 1, unit_of_measurement: "%", mode: box}
+            number:
+              min: 0.0
+              max: 100.0
+              step: 1.0
+              unit_of_measurement: '%'
+              mode: box
         fan_high_pct:
           name: Fan high-credit threshold (above this %)
           default: 57
           selector:
-            number: {min: 0, max: 100, step: 1, unit_of_measurement: "%", mode: box}
+            number:
+              min: 0.0
+              max: 100.0
+              step: 1.0
+              unit_of_measurement: '%'
+              mode: box
         fan_low_credit:
           name: Fan low credit
           default: 1
           selector:
-            number: {min: 0, max: 3, step: 1, unit_of_measurement: "°C", mode: box}
+            number:
+              min: 0.0
+              max: 3.0
+              step: 1.0
+              unit_of_measurement: °C
+              mode: box
         fan_high_credit:
           name: Fan high credit
           default: 2
           selector:
-            number: {min: 0, max: 3, step: 1, unit_of_measurement: "°C", mode: box}
+            number:
+              min: 0.0
+              max: 3.0
+              step: 1.0
+              unit_of_measurement: °C
+              mode: box
         humidity_fan_credit_reduction:
           name: Fan credit reduction while the humidity step is on
-          description: >-
-            Reduces the fan credit by this much (not below 0) while the humidity
-            step applies, so a fan does not cancel the step on humid days (an AC
-            with its setpoint at or above room temperature barely dehumidifies).
-            Faster fan speeds still earn more credit than slower ones. 0 = no
-            reduction (behaviour before v5).
+          description: Reduces the fan credit by this much (not below 0) while the
+            humidity step applies, so a fan does not cancel the step on humid days
+            (an AC with its setpoint at or above room temperature barely dehumidifies).
+            Faster fan speeds still earn more credit than slower ones. 0 = no reduction
+            (behaviour before v5).
           default: 1
           selector:
-            number: {min: 0, max: 3, step: 1, unit_of_measurement: "°C", mode: box}
+            number:
+              min: 0.0
+              max: 3.0
+              step: 1.0
+              unit_of_measurement: °C
+              mode: box
         humidity_start_grace:
           name: Humidity step start grace
-          description: >-
-            For this long after the group switches to cool, the humidity step is
-            withheld, and for one 15-min run after that it is applied only at or
-            above the on threshold (not kept between the thresholds). Avoids a
-            colder start setpoint that is raised again once the first pull-down
+          description: For this long after the group switches to cool, the humidity
+            step is withheld, and for one 15-min run after that it is applied only
+            at or above the on threshold (not kept between the thresholds). Avoids
+            a colder start setpoint that is raised again once the first pull-down
             has dried the room. Measured from the group's last state change, so an
             HA restart while cooling restarts the grace. 0 = off (behaviour before
             v8).
           default: 0
           selector:
-            number: {min: 0, max: 120, step: 5, unit_of_measurement: min, mode: box}
+            number:
+              min: 0.0
+              max: 120.0
+              step: 5.0
+              unit_of_measurement: min
+              mode: box
     setback:
       name: Unoccupied setback
       icon: mdi:home-export-outline
@@ -218,18 +321,37 @@ blueprint:
           name: Unoccupied for
           default: 15
           selector:
-            number: {min: 1, max: 120, step: 1, unit_of_measurement: min, mode: box}
+            number:
+              min: 1.0
+              max: 120.0
+              step: 1.0
+              unit_of_measurement: min
+              mode: box
         setback_setpoint:
           name: Setback setpoint
           default: 28
           selector:
-            number: {min: 16, max: 31, step: 1, unit_of_measurement: "°C", mode: box}
+            number:
+              min: 16.0
+              max: 31.0
+              step: 1.0
+              unit_of_measurement: °C
+              mode: box
         setback_outdoor_cap:
           name: Apply outdoor cap to setback
-          description: >-
-            When off, the setback setpoint is not capped below outdoor (the
-            floor still applies), so an empty room is not cooled as hard at night.
+          description: When off, the setback setpoint is not capped below outdoor
+            (the floor still applies), so an empty room is not cooled as hard at night.
           default: true
+          selector:
+            boolean: {}
+        vacancy_hold:
+          name: Hold setpoint while setback is pending
+          description: While the room is unoccupied but the setback delay has not
+            yet elapsed, the setpoint may be raised or kept but never lowered (e.g.
+            a humidity step is not applied to a room that has just emptied). Occupancy
+            returning re-runs the calculation at once. Has no effect unless the setback
+            is enabled. Off = behaviour before v9.
+          default: false
           selector:
             boolean: {}
     guest:
@@ -239,19 +361,26 @@ blueprint:
       input:
         guest_switch:
           name: Guest mode switch (optional)
-          description: >-
-            While this input_boolean is on, the guest settings below apply.
+          description: While this input_boolean is on, the guest settings below apply.
             Leave empty to disable guest mode for this room.
-          default: ""
+          default: ''
           selector:
             entity:
-              domain: input_boolean
+              domain:
+              - input_boolean
+              multiple: false
+              reorder: false
         guest_intercept:
           name: Formula intercept in guest mode
-          description: Replaces the formula intercept while guest mode is on (17.8 is the ASHRAE neutral value).
+          description: Replaces the formula intercept while guest mode is on (17.8
+            is the ASHRAE neutral value).
           default: 17.8
           selector:
-            number: {min: 0, max: 30, step: 0.1, mode: box}
+            number:
+              min: 0.0
+              max: 30.0
+              step: 0.1
+              mode: box
         guest_disable_setback:
           name: Disable setback in guest mode
           default: true
@@ -261,14 +390,16 @@ blueprint:
           name: Maximum fan credit in guest mode
           default: 0
           selector:
-            number: {min: 0, max: 3, step: 1, unit_of_measurement: "°C", mode: box}
-
+            number:
+              min: 0.0
+              max: 3.0
+              step: 1.0
+              unit_of_measurement: °C
+              mode: box
 mode: single
 max_exceeded: silent
-
 trigger_variables:
   guest_switch_entity: !input guest_switch
-
 variables:
   climate_entity: !input climate_entity
   dew_point_sensor: !input dew_point_sensor
@@ -297,155 +428,207 @@ variables:
   setback_delay: !input setback_delay
   setback_setpoint: !input setback_setpoint
   setback_outdoor_cap: !input setback_outdoor_cap
+  vacancy_hold: !input vacancy_hold
   guest_switch: !input guest_switch
   guest_intercept: !input guest_intercept
   guest_disable_setback: !input guest_disable_setback
   guest_fan_credit_max: !input guest_fan_credit_max
-
 triggers:
-  - trigger: time_pattern
-    id: periodic
-    minutes: /15
-  - trigger: homeassistant
-    id: ha_start
-    event: start
-  - trigger: state
-    id: hvac_mode_change
-    entity_id: !input climate_entity
-    not_from: [unavailable, unknown]
-    to: null
-  - trigger: state
-    id: enabled
-    entity_id: !input pause_switch
-    to: "on"
-  - trigger: temperature.crossed_threshold
-    id: dew_point_above_on
-    target:
-      entity_id: !input dew_point_sensor
-    options:
-      behavior: each
-      threshold:
-        type: above
-        value:
-          active_choice: number
-          number: !input humidity_on
-          unit_of_measurement: "°C"
-  - trigger: temperature.crossed_threshold
-    id: dew_point_below_off
-    target:
-      entity_id: !input dew_point_sensor
-    options:
-      behavior: each
-      threshold:
-        type: below
-        value:
-          active_choice: number
-          number: !input humidity_off
-          unit_of_measurement: "°C"
-  - trigger: state
-    id: fan_on_off
-    entity_id: !input fan_entity
-    not_from: [unavailable, unknown]
-    to: null
-  - trigger: state
-    id: fan_speed
-    entity_id: !input fan_entity
-    attribute: percentage
-    for: "00:02:00"
-  - trigger: occupancy.cleared
-    id: unoccupied_delay
-    enabled: !input enable_setback
-    target:
-      entity_id: !input occupancy_sensor
-    options:
-      behavior: each
-      for:
-        minutes: !input setback_delay
-  - trigger: occupancy.detected
-    id: occupied
-    enabled: !input enable_setback
-    target:
-      entity_id: !input occupancy_sensor
-    options:
-      behavior: each
-  - trigger: template
-    id: guest_on
-    value_template: "{{ guest_switch_entity != '' and is_state(guest_switch_entity, 'on') }}"
-  - trigger: template
-    id: guest_off
-    value_template: "{{ guest_switch_entity != '' and is_state(guest_switch_entity, 'off') }}"
-
+- trigger: time_pattern
+  id: periodic
+  minutes: /15
+- trigger: homeassistant
+  id: ha_start
+  event: start
+- trigger: state
+  id: hvac_mode_change
+  entity_id: !input climate_entity
+  not_from:
+  - unavailable
+  - unknown
+  to:
+- trigger: state
+  id: enabled
+  entity_id: !input pause_switch
+  to: 'on'
+- trigger: temperature.crossed_threshold
+  id: dew_point_above_on
+  target:
+    entity_id: !input dew_point_sensor
+  options:
+    behavior: each
+    threshold:
+      type: above
+      value:
+        active_choice: number
+        number: !input humidity_on
+        unit_of_measurement: °C
+- trigger: temperature.crossed_threshold
+  id: dew_point_below_off
+  target:
+    entity_id: !input dew_point_sensor
+  options:
+    behavior: each
+    threshold:
+      type: below
+      value:
+        active_choice: number
+        number: !input humidity_off
+        unit_of_measurement: °C
+- trigger: state
+  id: fan_on_off
+  entity_id: !input fan_entity
+  not_from:
+  - unavailable
+  - unknown
+  to:
+- trigger: state
+  id: fan_speed
+  entity_id: !input fan_entity
+  attribute: percentage
+  for: 00:02:00
+- trigger: occupancy.cleared
+  id: unoccupied_delay
+  enabled: !input enable_setback
+  target:
+    entity_id: !input occupancy_sensor
+  options:
+    behavior: each
+    for:
+      minutes: !input setback_delay
+- trigger: occupancy.detected
+  id: occupied
+  enabled: !input enable_setback
+  target:
+    entity_id: !input occupancy_sensor
+  options:
+    behavior: each
+- trigger: template
+  id: guest_on
+  value_template: '{{ guest_switch_entity != '''' and is_state(guest_switch_entity,
+    ''on'') }}'
+- trigger: template
+  id: guest_off
+  value_template: '{{ guest_switch_entity != '''' and is_state(guest_switch_entity,
+    ''off'') }}'
 conditions:
-  - condition: state
-    entity_id: !input pause_switch
-    state: "on"
-  - condition: not
-    conditions:
-      - condition: state
-        entity_id: !input climate_entity
-        state: [unavailable, unknown]
-
-actions:
-  - variables:
-      guest_active: "{{ (guest_switch != '' and is_state(guest_switch, 'on')) | bool }}"
-  - variables:
-      intercept: "{{ guest_intercept if guest_active else formula_intercept }}"
-      outdoor_local: "{{ states(outdoor_sensor) }}"
-      outdoor_ref: >-
-        {%- macro val(e) -%}{%- set s = states[e] if e else none -%}{%- if s is not none and (now() - s.last_reported).total_seconds() <= (reference_max_age | float(3)) * 3600 -%}{%- set v = s.attributes.temperature if e.startswith('weather.') else s.state -%}{%- if is_number(v) -%}{{ v | float }}{%- endif -%}{%- endif -%}{%- endmacro -%}
-        {%- set p = val(outdoor_reference_sensor) -%}{{ p if is_number(p) else val(outdoor_reference_fallback) }}
-      dew_raw: "{{ states(dew_point_sensor) }}"
-      cool_for: >-
-        {% set s = states[climate_entity] %}{{ ((now() - s.last_changed).total_seconds() / 60) | round(1) if (s is not none and s.state == 'cool') else -1 }}
-      current: >-
-        {% set t = state_attr(climate_entity, 'temperature') %}{% set ts = state_attr(climate_entity, 'target_state') %}{% if is_number(t) %}{{ t | float }}{% elif ts is mapping and is_number(ts.get('temperature')) %}{{ ts.get('temperature') | float }}{% else %}0{% endif %}
-      fan_credit: >-
-        {% if is_state(fan_entity, 'on') %}{% set p = state_attr(fan_entity, 'percentage') | float(0) %}{% set c = fan_high_credit if p > fan_high_pct else (fan_low_credit if p >= fan_low_pct else 0) %}{{ ([c, guest_fan_credit_max] | min) if guest_active else c }}{% else %}0{% endif %}
-      setback: >-
-        {% set s = states[occupancy_sensor] %}{{ (enable_setback and not (guest_active and guest_disable_setback) and s is not none and s.state == 'off' and (now() - s.last_changed).total_seconds() >= (setback_delay | int) * 60) | bool }}
-  - variables:
-      outdoor_raw: >-
-        {% set ns = namespace(v=[]) %}{% if is_number(outdoor_local) %}{% set ns.v = ns.v + [outdoor_local | float] %}{% endif %}{% if is_number(outdoor_ref) %}{% set ns.v = ns.v + [outdoor_ref | float] %}{% endif %}{{ (ns.v | min) if ns.v else 'unavailable' }}
-      outdoor_source: >-
-        {{ 'reference' if (is_number(outdoor_ref) and (not is_number(outdoor_local) or (outdoor_ref | float) < (outdoor_local | float))) else ('local' if is_number(outdoor_local) else 'none') }}
-  - variables:
-      calc: >-
-        {%- macro f(o, hs, sb, fc) -%}{%- if o is none -%}{%- set b = fallback_setpoint | int -%}{%- set c = setpoint_ceiling | int -%}{%- else -%}{%- set b = ((intercept + formula_slope * o) | round(0)) | int -%}{%- set c = ((o | round(0, 'floor')) | int) - (outdoor_margin | int) -%}{%- endif -%}{%- set p = (setback_setpoint | int) if sb else ([[b - hs + fc, setpoint_floor | int] | max, setpoint_ceiling | int] | min) -%}{{- ([p, setpoint_floor | int] | max) if (sb and not setback_outdoor_cap) else ([[p, c] | min, setpoint_floor | int] | max) -}}{%- endmacro -%}
-        {%- set o = (outdoor_raw | float) if is_number(outdoor_raw) else none -%}
-        {%- set dp = (dew_raw | float) if is_number(dew_raw) else none -%}
-        {%- set fc0 = fan_credit | int -%}
-        {%- set fch = [fc0 - (humidity_fan_credit_reduction | int), 0] | max -%}
-        {%- set cur = current | float(0) | round(0) | int -%}
-        {%- set w = f(o, 1, false, fch) | int -%}
-        {%- set g = humidity_start_grace | int -%}
-        {%- set cf = cool_for | float(-1) -%}
-        {%- set in_grace = g > 0 and cf >= 0 and cf < g -%}
-        {%- set hold_ok = not (g > 0 and cf >= 0 and cf < g + 15) -%}
-        {%- set hs0 = 0 if dp is none else (1 if dp >= humidity_on else (1 if (hold_ok and dp >= humidity_off and cur == w) else 0)) -%}
-        {%- set hs = 0 if in_grace else hs0 -%}
-        {%- set fc = fch if hs else fc0 -%}
-        {%- set mid = f(o, hs, setback, fc) | int -%}
-        {%- set lo = mid if o is none else f(o - deadband, hs, setback, fc) | int -%}
-        {%- set hi = mid if o is none else f(o + deadband, hs, setback, fc) | int -%}
-        {%- set base = (fallback_setpoint | int) if o is none else ((intercept + formula_slope * o) | round(0)) | int -%}
-        {%- set cap = (setpoint_ceiling | int) if o is none else ((o | round(0, 'floor')) | int) - (outdoor_margin | int) -%}
-        {%- set raw = base - hs + fc -%}
-        {%- set pre = (setback_setpoint | int) if setback else ([[raw, setpoint_floor | int] | max, setpoint_ceiling | int] | min) -%}
-        {{ {'target': (mid if (o is none or cur == 0) else ([[cur, lo] | max, hi] | min)), 'mid': mid, 'lo': lo, 'hi': hi, 'humidity_step': hs, 'base': base, 'cap': cap, 'raw': raw, 'pre': pre, 'fc': fc, 'fc_withheld': fc0 - fc, 'grace_withheld': hs0 - hs, 'grace_left': ((g - cf) | round(0) | int) if in_grace else 0} }}
+- condition: state
+  entity_id: !input pause_switch
+  state: 'on'
+- condition: not
+  conditions:
   - condition: state
     entity_id: !input climate_entity
-    state: cool
-  - condition: template
-    value_template: "{{ ((calc.target | float(0)) - (current | float(0))) | abs >= 1 }}"
-  - action: climate.set_temperature
-    target:
-      entity_id: !input climate_entity
-    data:
-      temperature: "{{ calc.target | int }}"
-  - action: logbook.log
-    data:
-      name: Adaptive Setpoint
-      domain: climate
-      entity_id: "{{ climate_entity }}"
-      message: >-
-        {%- set fp = state_attr(fan_entity, 'percentage') -%}set {{ calc.target | int }} °C (was {{ current | float(0) | round(0) | int }}){% if guest_active %} · guest mode{% endif %} · {% if setback %}unoccupied ≥ {{ setback_delay | int }} min, setback{% else %}{% if is_number(outdoor_raw) %}outdoor {{ outdoor_raw | float | round(1) }} °C{% if outdoor_source == 'reference' %} (reference; local {{ (outdoor_local | float | round(1)) if is_number(outdoor_local) else 'unavailable' }}){% endif %} → {{ calc.base }}{% else %}outdoor unavailable → {{ calc.base }} (fallback){% endif %}{% if calc.humidity_step | int %}, humidity −1 (dew point {{ dew_raw }} °C){% elif calc.grace_withheld | int %}, humidity step withheld (start grace, {{ calc.grace_left }} min left; dew point {{ dew_raw }} °C){% endif %}{% if calc.fc | int %}, fan +{{ calc.fc }} (step {{ ((fp | float(0)) / 14.2857) | round(0) | int }}){% endif %}{% if calc.fc_withheld | int %}, fan credit {{ calc.fc_withheld }} withheld for humidity{% endif %}{% if calc.raw != calc.pre %}, limited to {{ calc.pre }} °C{% endif %}{% endif %}{% if (calc.cap | int) < (setpoint_floor | int) and (calc.pre | int) > (setpoint_floor | int) and (calc.target | int) < (calc.pre | int) %}, held at {{ setpoint_floor | int }} °C floor (outdoor {{ outdoor_raw | float | round(1) }} °C){% elif (calc.target | int) < (calc.pre | int) and (calc.cap | int) < (calc.pre | int) %}, capped {{ 'at' if (outdoor_margin | int) == 0 else 'below' }} outdoor {{ outdoor_raw | float | round(1) }} °C{% elif (calc.target | int) != (calc.mid | int) %}, deadband edge (target {{ calc.mid }}){% endif %} · trigger: {{ trigger.id if (trigger is defined and trigger is mapping and trigger.id is defined) else 'manual' }}
+    state:
+    - unavailable
+    - unknown
+actions:
+- variables:
+    guest_active: '{{ (guest_switch != '''' and is_state(guest_switch, ''on'')) |
+      bool }}'
+- variables:
+    intercept: '{{ guest_intercept if guest_active else formula_intercept }}'
+    outdoor_local: '{{ states(outdoor_sensor) }}'
+    outdoor_ref: '{%- macro val(e) -%}{%- set s = states[e] if e else none -%}{%-
+      if s is not none and (now() - s.last_reported).total_seconds() <= (reference_max_age
+      | float(3)) * 3600 -%}{%- set v = s.attributes.temperature if e.startswith(''weather.'')
+      else s.state -%}{%- if is_number(v) -%}{{ v | float }}{%- endif -%}{%- endif
+      -%}{%- endmacro -%} {%- set p = val(outdoor_reference_sensor) -%}{{ p if is_number(p)
+      else val(outdoor_reference_fallback) }}'
+    dew_raw: '{{ states(dew_point_sensor) }}'
+    cool_for: '{% set s = states[climate_entity] %}{{ ((now() - s.last_changed).total_seconds()
+      / 60) | round(1) if (s is not none and s.state == ''cool'') else -1 }}'
+    current: '{% set t = state_attr(climate_entity, ''temperature'') %}{% set ts =
+      state_attr(climate_entity, ''target_state'') %}{% if is_number(t) %}{{ t | float
+      }}{% elif ts is mapping and is_number(ts.get(''temperature'')) %}{{ ts.get(''temperature'')
+      | float }}{% else %}0{% endif %}'
+    fan_credit: '{% if is_state(fan_entity, ''on'') %}{% set p = state_attr(fan_entity,
+      ''percentage'') | float(0) %}{% set c = fan_high_credit if p > fan_high_pct
+      else (fan_low_credit if p >= fan_low_pct else 0) %}{{ ([c, guest_fan_credit_max]
+      | min) if guest_active else c }}{% else %}0{% endif %}'
+    setback: '{% set s = states[occupancy_sensor] %}{{ (enable_setback and not (guest_active
+      and guest_disable_setback) and s is not none and s.state == ''off'' and (now()
+      - s.last_changed).total_seconds() >= (setback_delay | int) * 60) | bool }}'
+    vacancy_pending: '{% set s = states[occupancy_sensor] %}{{ (enable_setback and
+      not (guest_active and guest_disable_setback) and s is not none and s.state ==
+      ''off'' and (now() - s.last_changed).total_seconds() < (setback_delay | int)
+      * 60) | bool }}'
+- variables:
+    outdoor_raw: '{% set ns = namespace(v=[]) %}{% if is_number(outdoor_local) %}{%
+      set ns.v = ns.v + [outdoor_local | float] %}{% endif %}{% if is_number(outdoor_ref)
+      %}{% set ns.v = ns.v + [outdoor_ref | float] %}{% endif %}{{ (ns.v | min) if
+      ns.v else ''unavailable'' }}'
+    outdoor_source: '{{ ''reference'' if (is_number(outdoor_ref) and (not is_number(outdoor_local)
+      or (outdoor_ref | float) < (outdoor_local | float))) else (''local'' if is_number(outdoor_local)
+      else ''none'') }}'
+- variables:
+    calc: '{%- macro f(o, hs, sb, fc) -%}{%- if o is none -%}{%- set b = fallback_setpoint
+      | int -%}{%- set c = setpoint_ceiling | int -%}{%- else -%}{%- set b = ((intercept
+      + formula_slope * o) | round(0)) | int -%}{%- set c = ((o | round(0, ''floor''))
+      | int) - (outdoor_margin | int) -%}{%- endif -%}{%- set p = (setback_setpoint
+      | int) if sb else ([[b - hs + fc, setpoint_floor | int] | max, setpoint_ceiling
+      | int] | min) -%}{{- ([p, setpoint_floor | int] | max) if (sb and not setback_outdoor_cap)
+      else ([[p, c] | min, setpoint_floor | int] | max) -}}{%- endmacro -%} {%- set
+      o = (outdoor_raw | float) if is_number(outdoor_raw) else none -%} {%- set dp
+      = (dew_raw | float) if is_number(dew_raw) else none -%} {%- set fc0 = fan_credit
+      | int -%} {%- set fch = [fc0 - (humidity_fan_credit_reduction | int), 0] | max
+      -%} {%- set cur = current | float(0) | round(0) | int -%} {%- set w = f(o, 1,
+      false, fch) | int -%} {%- set g = humidity_start_grace | int -%} {%- set cf
+      = cool_for | float(-1) -%} {%- set in_grace = g > 0 and cf >= 0 and cf < g -%}
+      {%- set hold_ok = not (g > 0 and cf >= 0 and cf < g + 15) -%} {%- set hs0 =
+      0 if dp is none else (1 if dp >= humidity_on else (1 if (hold_ok and dp >= humidity_off
+      and cur == w) else 0)) -%} {%- set hs = 0 if in_grace else hs0 -%} {%- set fc
+      = fch if hs else fc0 -%} {%- set mid = f(o, hs, setback, fc) | int -%} {%- set
+      lo = mid if o is none else f(o - deadband, hs, setback, fc) | int -%} {%- set
+      hi = mid if o is none else f(o + deadband, hs, setback, fc) | int -%} {%- set
+      base = (fallback_setpoint | int) if o is none else ((intercept + formula_slope
+      * o) | round(0)) | int -%} {%- set cap = (setpoint_ceiling | int) if o is none
+      else ((o | round(0, ''floor'')) | int) - (outdoor_margin | int) -%} {%- set
+      raw = base - hs + fc -%} {%- set pre = (setback_setpoint | int) if setback else
+      ([[raw, setpoint_floor | int] | max, setpoint_ceiling | int] | min) -%} {{ {''target'':
+      (mid if (o is none or cur == 0) else ([[cur, lo] | max, hi] | min)), ''mid'':
+      mid, ''lo'': lo, ''hi'': hi, ''humidity_step'': hs, ''base'': base, ''cap'':
+      cap, ''raw'': raw, ''pre'': pre, ''fc'': fc, ''fc_withheld'': fc0 - fc, ''grace_withheld'':
+      hs0 - hs, ''grace_left'': ((g - cf) | round(0) | int) if in_grace else 0} }}'
+- condition: state
+  entity_id: !input climate_entity
+  state: cool
+- condition: template
+  value_template: '{{ ((calc.target | float(0)) - (current | float(0))) | abs >= 1
+    }}'
+- condition: template
+  value_template: '{{ not (vacancy_hold and vacancy_pending and (calc.target | float(0))
+    < (current | float(0))) }}'
+- action: climate.set_temperature
+  target:
+    entity_id: !input climate_entity
+  data:
+    temperature: '{{ calc.target | int }}'
+- action: logbook.log
+  data:
+    name: Adaptive Setpoint
+    domain: climate
+    entity_id: '{{ climate_entity }}'
+    message: '{%- set fp = state_attr(fan_entity, ''percentage'') -%}set {{ calc.target
+      | int }} °C (was {{ current | float(0) | round(0) | int }}){% if guest_active
+      %} · guest mode{% endif %} · {% if setback %}unoccupied ≥ {{ setback_delay |
+      int }} min, setback{% else %}{% if is_number(outdoor_raw) %}outdoor {{ outdoor_raw
+      | float | round(1) }} °C{% if outdoor_source == ''reference'' %} (reference;
+      local {{ (outdoor_local | float | round(1)) if is_number(outdoor_local) else
+      ''unavailable'' }}){% endif %} → {{ calc.base }}{% else %}outdoor unavailable
+      → {{ calc.base }} (fallback){% endif %}{% if calc.humidity_step | int %}, humidity
+      −1 (dew point {{ dew_raw }} °C){% elif calc.grace_withheld | int %}, humidity
+      step withheld (start grace, {{ calc.grace_left }} min left; dew point {{ dew_raw
+      }} °C){% endif %}{% if calc.fc | int %}, fan +{{ calc.fc }} (step {{ ((fp |
+      float(0)) / 14.2857) | round(0) | int }}){% endif %}{% if calc.fc_withheld |
+      int %}, fan credit {{ calc.fc_withheld }} withheld for humidity{% endif %}{%
+      if calc.raw != calc.pre %}, limited to {{ calc.pre }} °C{% endif %}{% endif
+      %}{% if (calc.cap | int) < (setpoint_floor | int) and (calc.pre | int) > (setpoint_floor
+      | int) and (calc.target | int) < (calc.pre | int) %}, held at {{ setpoint_floor
+      | int }} °C floor (outdoor {{ outdoor_raw | float | round(1) }} °C){% elif (calc.target
+      | int) < (calc.pre | int) and (calc.cap | int) < (calc.pre | int) %}, capped
+      {{ ''at'' if (outdoor_margin | int) == 0 else ''below'' }} outdoor {{ outdoor_raw
+      | float | round(1) }} °C{% elif (calc.target | int) != (calc.mid | int) %},
+      deadband edge (target {{ calc.mid }}){% endif %} · trigger: {{ trigger.id if
+      (trigger is defined and trigger is mapping and trigger.id is defined) else ''manual''
+      }}'
