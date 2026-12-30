@@ -27,7 +27,10 @@ blueprint:
     cool, so a fresh start pulls down gently and the step comes in only if the room
     is still humid once the grace ends. An optional vacancy hold stops the setpoint
     from being lowered while the room is unoccupied but the setback delay has not
-    yet elapsed.'
+    yet elapsed. An optional dynamic floor raises the lowest allowed setpoint in two
+    steps as the outdoor temperature falls, so the AC eases off in cool weather instead
+    of following outdoor down. It wins over the outdoor cap, gives back 1 C in the
+    coldest step while the room is humid, and is off in guest mode.'
   domain: automation
   author: Ronald Ip
   source_url: https://github.com/iphoting/ha-blueprints/blob/main/blueprints/automation/iphoting/adaptive_setpoint.yaml
@@ -354,6 +357,91 @@ blueprint:
           default: false
           selector:
             boolean: {}
+    dynamic_floor:
+      name: Dynamic floor
+      icon: mdi:thermometer-chevron-up
+      collapsed: true
+      input:
+        enable_dynamic_floor:
+          name: Enable dynamic floor
+          description: Raise the lowest allowed setpoint as the outdoor temperature
+            falls. The raised floor wins over the outdoor cap, so the setpoint can
+            end up above outdoor and the AC mostly idles. Off while guest mode is
+            on or the outdoor temperature is unavailable. Off = behaviour before v10.
+          default: false
+          selector:
+            boolean: {}
+        dynamic_floor_cool_below:
+          name: Cool weather below
+          description: Outdoor temperature below which the cool-weather floor applies.
+            The outdoor deadband applies on both sides.
+          default: 29.0
+          selector:
+            number:
+              min: 20.0
+              max: 35.0
+              step: 0.5
+              unit_of_measurement: °C
+              mode: box
+        dynamic_floor_cool:
+          name: Cool-weather floor
+          description: Lowest setpoint in cool weather. Never below the setpoint floor.
+          default: 26
+          selector:
+            number:
+              min: 16.0
+              max: 31.0
+              step: 1.0
+              unit_of_measurement: °C
+              mode: box
+        dynamic_floor_cold_below:
+          name: Coldest weather below
+          description: Outdoor temperature below which the coldest-weather floor applies.
+            Keep it below the cool-weather threshold.
+          default: 26.5
+          selector:
+            number:
+              min: 20.0
+              max: 35.0
+              step: 0.5
+              unit_of_measurement: °C
+              mode: box
+        dynamic_floor_cold:
+          name: Coldest-weather floor
+          description: Lowest setpoint in the coldest weather.
+          default: 27
+          selector:
+            number:
+              min: 16.0
+              max: 31.0
+              step: 1.0
+              unit_of_measurement: °C
+              mode: box
+        dynamic_floor_humid_on:
+          name: Humidity relief on at dew point
+          description: In the coldest weather, lower the floor by 1 C (never below
+            the cool-weather floor) from this room dew point. Withheld during the
+            humidity step start grace.
+          default: 21
+          selector:
+            number:
+              min: 10.0
+              max: 30.0
+              step: 0.5
+              unit_of_measurement: °C
+              mode: box
+        dynamic_floor_humid_off:
+          name: Humidity relief off below dew point
+          description: Keep the relief, once applied, until the dew point falls below
+            this.
+          default: 20
+          selector:
+            number:
+              min: 10.0
+              max: 30.0
+              step: 0.5
+              unit_of_measurement: °C
+              mode: box
     guest:
       name: Guest mode
       icon: mdi:account-multiple
@@ -433,6 +521,13 @@ variables:
   guest_intercept: !input guest_intercept
   guest_disable_setback: !input guest_disable_setback
   guest_fan_credit_max: !input guest_fan_credit_max
+  enable_dynamic_floor: !input enable_dynamic_floor
+  dynamic_floor_cool_below: !input dynamic_floor_cool_below
+  dynamic_floor_cool: !input dynamic_floor_cool
+  dynamic_floor_cold_below: !input dynamic_floor_cold_below
+  dynamic_floor_cold: !input dynamic_floor_cold
+  dynamic_floor_humid_on: !input dynamic_floor_humid_on
+  dynamic_floor_humid_off: !input dynamic_floor_humid_off
 triggers:
 - trigger: time_pattern
   id: periodic
@@ -562,34 +657,45 @@ actions:
       or (outdoor_ref | float) < (outdoor_local | float))) else (''local'' if is_number(outdoor_local)
       else ''none'') }}'
 - variables:
-    calc: '{%- macro f(o, hs, sb, fc) -%}{%- if o is none -%}{%- set b = fallback_setpoint
-      | int -%}{%- set c = setpoint_ceiling | int -%}{%- else -%}{%- set b = ((intercept
-      + formula_slope * o) | round(0)) | int -%}{%- set c = ((o | round(0, ''floor''))
-      | int) - (outdoor_margin | int) -%}{%- endif -%}{%- set p = (setback_setpoint
-      | int) if sb else ([[b - hs + fc, setpoint_floor | int] | max, setpoint_ceiling
-      | int] | min) -%}{{- ([p, setpoint_floor | int] | max) if (sb and not setback_outdoor_cap)
-      else ([[p, c] | min, setpoint_floor | int] | max) -}}{%- endmacro -%} {%- set
-      o = (outdoor_raw | float) if is_number(outdoor_raw) else none -%} {%- set dp
-      = (dew_raw | float) if is_number(dew_raw) else none -%} {%- set fc0 = fan_credit
-      | int -%} {%- set fch = [fc0 - (humidity_fan_credit_reduction | int), 0] | max
-      -%} {%- set cur = current | float(0) | round(0) | int -%} {%- set w = f(o, 1,
-      false, fch) | int -%} {%- set g = humidity_start_grace | int -%} {%- set cf
-      = cool_for | float(-1) -%} {%- set in_grace = g > 0 and cf >= 0 and cf < g -%}
-      {%- set hold_ok = not (g > 0 and cf >= 0 and cf < g + 15) -%} {%- set hs0 =
-      0 if dp is none else (1 if dp >= humidity_on else (1 if (hold_ok and dp >= humidity_off
-      and cur == w) else 0)) -%} {%- set hs = 0 if in_grace else hs0 -%} {%- set fc
-      = fch if hs else fc0 -%} {%- set mid = f(o, hs, setback, fc) | int -%} {%- set
-      lo = mid if o is none else f(o - deadband, hs, setback, fc) | int -%} {%- set
-      hi = mid if o is none else f(o + deadband, hs, setback, fc) | int -%} {%- set
-      base = (fallback_setpoint | int) if o is none else ((intercept + formula_slope
-      * o) | round(0)) | int -%} {%- set cap = (setpoint_ceiling | int) if o is none
-      else ((o | round(0, ''floor'')) | int) - (outdoor_margin | int) -%} {%- set
-      raw = base - hs + fc -%} {%- set pre = (setback_setpoint | int) if setback else
-      ([[raw, setpoint_floor | int] | max, setpoint_ceiling | int] | min) -%} {{ {''target'':
-      (mid if (o is none or cur == 0) else ([[cur, lo] | max, hi] | min)), ''mid'':
-      mid, ''lo'': lo, ''hi'': hi, ''humidity_step'': hs, ''base'': base, ''cap'':
-      cap, ''raw'': raw, ''pre'': pre, ''fc'': fc, ''fc_withheld'': fc0 - fc, ''grace_withheld'':
-      hs0 - hs, ''grace_left'': ((g - cf) | round(0) | int) if in_grace else 0} }}'
+    calc: '{%- set dyn = (enable_dynamic_floor and not guest_active) | bool -%} {%-
+      macro flr(o, rl) -%}{%- set b = setpoint_floor | int -%}{%- set cf = [dynamic_floor_cool
+      | int, b] | max -%}{%- if not dyn or o is none -%}{{ b }}{%- elif o < (dynamic_floor_cold_below
+      | float) -%}{{ [([(dynamic_floor_cold | int) - rl, cf] | max), setpoint_ceiling
+      | int] | min }}{%- elif o < (dynamic_floor_cool_below | float) -%}{{ [cf, setpoint_ceiling
+      | int] | min }}{%- else -%}{{ b }}{%- endif -%}{%- endmacro -%} {%- macro f(o,
+      hs, sb, fc, rl) -%}{%- set fl = flr(o, rl) | int -%}{%- if o is none -%}{%-
+      set b = fallback_setpoint | int -%}{%- set c = setpoint_ceiling | int -%}{%-
+      else -%}{%- set b = ((intercept + formula_slope * o) | round(0)) | int -%}{%-
+      set c = ((o | round(0, ''floor'')) | int) - (outdoor_margin | int) -%}{%- endif
+      -%}{%- set p = (setback_setpoint | int) if sb else ([[b - hs + fc, fl] | max,
+      setpoint_ceiling | int] | min) -%}{{- ([p, fl] | max) if (sb and not setback_outdoor_cap)
+      else ([[p, c] | min, fl] | max) -}}{%- endmacro -%} {%- set o = (outdoor_raw
+      | float) if is_number(outdoor_raw) else none -%} {%- set dp = (dew_raw | float)
+      if is_number(dew_raw) else none -%} {%- set fc0 = fan_credit | int -%} {%- set
+      fch = [fc0 - (humidity_fan_credit_reduction | int), 0] | max -%} {%- set cur
+      = current | float(0) | round(0) | int -%} {%- set w = f(o, 1, false, fch, 1)
+      | int -%} {%- set g = humidity_start_grace | int -%} {%- set cf = cool_for |
+      float(-1) -%} {%- set in_grace = g > 0 and cf >= 0 and cf < g -%} {%- set hold_ok
+      = not (g > 0 and cf >= 0 and cf < g + 15) -%} {%- set hs0 = 0 if dp is none
+      else (1 if dp >= humidity_on else (1 if (hold_ok and dp >= humidity_off and
+      cur == w) else 0)) -%} {%- set hs = 0 if in_grace else hs0 -%} {%- set fc =
+      fch if hs else fc0 -%} {%- set rl = 0 if (not dyn or dp is none or in_grace)
+      else (1 if dp >= (dynamic_floor_humid_on | float) else (1 if (hold_ok and dp
+      >= (dynamic_floor_humid_off | float) and cur == w) else 0)) -%} {%- set mid
+      = f(o, hs, setback, fc, rl) | int -%} {%- set e1 = mid if o is none else f(o
+      - deadband, hs, setback, fc, rl) | int -%} {%- set e2 = mid if o is none else
+      f(o + deadband, hs, setback, fc, rl) | int -%} {%- set lo = [e1, e2, mid] |
+      min -%} {%- set hi = [e1, e2, mid] | max -%} {%- set base = (fallback_setpoint
+      | int) if o is none else ((intercept + formula_slope * o) | round(0)) | int
+      -%} {%- set cap = (setpoint_ceiling | int) if o is none else ((o | round(0,
+      ''floor'')) | int) - (outdoor_margin | int) -%} {%- set raw = base - hs + fc
+      -%} {%- set pre = (setback_setpoint | int) if setback else ([[raw, setpoint_floor
+      | int] | max, setpoint_ceiling | int] | min) -%} {{ {''target'': (mid if (o
+      is none or cur == 0) else ([[cur, lo] | max, hi] | min)), ''mid'': mid, ''lo'':
+      lo, ''hi'': hi, ''humidity_step'': hs, ''base'': base, ''cap'': cap, ''raw'':
+      raw, ''pre'': pre, ''fc'': fc, ''floor'': flr(o, rl) | int, ''relief'': rl,
+      ''fc_withheld'': fc0 - fc, ''grace_withheld'': hs0 - hs, ''grace_left'': ((g
+      - cf) | round(0) | int) if in_grace else 0} }}'
 - condition: state
   entity_id: !input climate_entity
   state: cool
@@ -623,7 +729,12 @@ actions:
       float(0)) / 14.2857) | round(0) | int }}){% endif %}{% if calc.fc_withheld |
       int %}, fan credit {{ calc.fc_withheld }} withheld for humidity{% endif %}{%
       if calc.raw != calc.pre %}, limited to {{ calc.pre }} °C{% endif %}{% endif
-      %}{% if (calc.cap | int) < (setpoint_floor | int) and (calc.pre | int) > (setpoint_floor
+      %}{% if not setback and (calc.floor | int) > (setpoint_floor | int) and (calc.target
+      | int) == (calc.floor | int) and ([calc.pre | int, calc.cap | int] | min) <
+      (calc.floor | int) %}, held at {{ calc.floor }} °C dynamic floor{% if calc.relief
+      | int and (calc.floor | int) < (dynamic_floor_cold | int) and (outdoor_raw |
+      float) < (dynamic_floor_cold_below | float) %} (lowered for humidity){% endif
+      %}{% elif (calc.cap | int) < (setpoint_floor | int) and (calc.pre | int) > (setpoint_floor
       | int) and (calc.target | int) < (calc.pre | int) %}, held at {{ setpoint_floor
       | int }} °C floor (outdoor {{ outdoor_raw | float | round(1) }} °C){% elif (calc.target
       | int) < (calc.pre | int) and (calc.cap | int) < (calc.pre | int) %}, capped
